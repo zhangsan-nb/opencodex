@@ -167,6 +167,15 @@ export class OAuthTokenRefreshBusyError extends Error {
   readonly retryable = true;
   constructor() { super("OAuth token refresh capacity reached"); this.name = "OAuthTokenRefreshBusyError"; }
 }
+/**
+ * The refresh was refused locally or lost its turn to another owner. The login is fine, so a client
+ * gets a 503 and may retry shortly. An Anthropic stale error is not one of these: that provider keeps
+ * unknown refresh outcomes on disk, where only a new login may help and a retry could go on forever.
+ */
+export function isRetryableOAuthRefreshRefusal(error: unknown, provider: string): boolean {
+  return error instanceof OAuthTokenRefreshBusyError
+    || (error instanceof OAuthTokenRefreshStaleError && !isAnthropicOAuthInstance(provider));
+}
 /** Focused owner-identity tests only. Synthetic owners retain no account data. */
 export function seedOAuthTokenRefreshFlightsForTests(rows: Array<{ key: string; startedAt?: number; flightId?: string; dispatched?: boolean }>): {
   promises: Promise<OAuthAccessSnapshot>[];
@@ -425,7 +434,8 @@ async function resolveAccessSnapshotForAccount(
   if (requireUsableAccount && row.needsReauth) throw new OAuthLoginRequiredError(provider);
   const cred = row.credential;
   const current = accessSnapshot(provider, accountId, cred, oauthProvider);
-  if (rejectedGeneration !== undefined && current.generation !== rejectedGeneration) return current;
+  // An empty access token is a rotated refresh token saved mid-refresh: join or run a refresh instead.
+  if (rejectedGeneration !== undefined && current.generation !== rejectedGeneration && cred.access) return current;
   if (rejectedGeneration === undefined && cred.expires > Date.now() + REFRESH_SKEW_MS) return current;
 
   const key = `${provider}\u0000${accountId}`;
@@ -523,6 +533,7 @@ export async function getValidAccessTokenSnapshot(
 const FORCE_REFRESH_PROVIDERS = new Set([
   "workbuddy-ai",
   "xai",
+  "grok-legacy-oauth",
   "github-copilot",
   "kiro",
   "google-antigravity",
@@ -536,7 +547,10 @@ export async function forceRefreshOAuthAccessSnapshot(
   rejected: OAuthAccessSnapshot,
 ): Promise<OAuthAccessSnapshot> {
   if (!FORCE_REFRESH_PROVIDERS.has(rejected.provider)) throw new UnsupportedOAuthProviderError(rejected.provider);
-  return resolveAccessSnapshotForAccount(rejected.provider, rejected.accountId, rejected.generation);
+  // An early save by another process can keep the rejected access token under a new generation.
+  const stored = getAccountCredentialWithStatus(rejected.provider, rejected.accountId)?.credential;
+  const generation = stored?.access === rejected.accessToken ? credentialGeneration(stored) : rejected.generation;
+  return resolveAccessSnapshotForAccount(rejected.provider, rejected.accountId, generation);
 }
 
 /** Return a valid access token for the ACTIVE account, refreshing + persisting if expired. */

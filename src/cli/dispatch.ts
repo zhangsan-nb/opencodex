@@ -858,6 +858,14 @@ const commandRunners: Record<string, CommandRunner> = {
     const { handleAgentCommand } = await import("./agent");
     return await handleAgentCommand(deps.args.slice(1));
   },
+  quota: async deps => {
+    const { handleQuotaCommand } = await import("./quota");
+    return await handleQuotaCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
+  budget: async deps => {
+    const { handleBudgetCommand } = await import("./budget");
+    return await handleBudgetCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
   observe: async deps => {
     const { handleObserveCommand } = await import("./observe");
     return await handleObserveCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
@@ -923,10 +931,17 @@ const commandRunners: Record<string, CommandRunner> = {
     } else if (integration === "client") {
       const { handleClientIntegrationCommand } = await import("./integrations");
       return await handleClientIntegrationCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
+    } else if (integration === "connections") {
+      const { handleConnectionsCommand } = await import("./connections");
+      return await handleConnectionsCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
     } else {
-      console.error("Usage: ocx integration <claude|grok|client|native> <subcommand>\nSee: ocx help integration");
+      console.error("Usage: ocx integration <claude|grok|client|native|connections> <subcommand>\nSee: ocx help integration");
       return 2;
     }
+  },
+  connections: async deps => {
+    const { handleConnectionsCommand } = await import("./connections");
+    return await handleConnectionsCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
   },
   system: async deps => {
     const { handleSystemCommand } = await import("./system-command");

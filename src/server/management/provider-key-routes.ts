@@ -6,7 +6,11 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { hasOwnProvider, isValidProviderName, saveConfigPreservingClaudeCode } from "../../config";
+import { isCodexAppServerProvider } from "../../config/schema/codex-app-server-references";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
+import { getKeyCooldownUntil } from "../../providers/api-key-cooldowns";
+import { rosterCircuits } from "./roster-circuits";
+import { deriveAccountCircuitState } from "../../providers/account-pool/unified-pool-contract";
 import { clearProviderQuotaCache, fetchProviderApiKeyQuotas, providerApiKeyQuotaMode } from "../../providers/quota";
 import type { OcxApiKeyEntry, OcxConfig } from "../../types";
 import { AUTH_MATRIX, jsonResponse } from "../auth-cors";
@@ -118,19 +122,29 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
       const listed = listProviderApiKeys(config, name);
       const provider = config.providers[name];
       const quotaMode = provider ? providerApiKeyQuotaMode(name, provider) : "unsupported";
+      const now = Date.now();
       // #8397: say why a balance is unknown; a destination without a reader has no balance source.
-      return { ...listed, keys: listed.keys.map(key => ({ ...key, quotaMode,
-        ...(quotaMode === "unsupported" ? { quotaUnknownReason: "no_balance_source" as const } : {}) })) };
+      return { ...listed, keys: listed.keys.map(key => {
+        const cooldownUntil = getKeyCooldownUntil(name, key.id, now);
+        return {
+          ...key,
+          quotaMode,
+          ...(cooldownUntil !== null ? { cooldownUntil } : {}),
+          circuitState: deriveAccountCircuitState({ cooldownUntilMs: cooldownUntil, now }),
+          ...(quotaMode === "unsupported" ? { quotaUnknownReason: "no_balance_source" as const } : {}),
+        };
+      }) };
     };
     const initial = projectKeys();
     if (url.searchParams.get("quota") !== "1" || !initial.keys.some(key => key.quotaMode === "probe")) {
-      return jsonResponse(initial);
+      return jsonResponse({ ...initial, ...rosterCircuits(req, config, name, initial.keys) });
     }
     const rows = await fetchProviderApiKeyQuotas(config, name, url.searchParams.get("refresh") === "1");
     const byId = new Map(rows.map(row => [row.keyId, row]));
     const current = projectKeys();
     return jsonResponse({
       activeId: current.activeId,
+      ...rosterCircuits(req, config, name, current.keys),
       keys: current.keys.map(key => {
         const row = byId.get(key.id);
         if (key.quotaMode !== "probe") return key;
@@ -151,6 +165,9 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     const body = await readManagementJsonFields(req) as { name?: string; key?: string; label?: string };
     const name = (body.name ?? "").trim();
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
+    if (isCodexAppServerProvider(name, config.providers[name])) {
+      return jsonResponse({ error: "Codex (App Server) uses isolated named CODEX_HOME profiles and does not accept API keys." }, 400);
+    }
     if (typeof body.key !== "string" || !body.key.trim()) return jsonResponse({ error: "key is required" }, 400);
     const { addProviderApiKey } = await import("../../providers/api-keys");
     const result = addProviderApiKey(config, name, body.key, body.label);
