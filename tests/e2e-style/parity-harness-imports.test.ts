@@ -69,7 +69,7 @@ describe("parity harness imports", () => {
     .filter((name) => name.endsWith(".ts")).map((name) => folder + "/" + name.replaceAll("\\", "/"));
 
   test("the schemas and the loader reach nothing outside the harness", () => {
-    const { violations, visited } = violationsFrom(repoRoot(), [ENTRYPOINT, ...modulesIn(SCHEMA)]);
+    const { violations, visited } = violationsFrom(repoRoot(), [...[SCHEMA, dirname(ENTRYPOINT)].flatMap(modulesIn), "native/ocx-e2e/verifier/comparator.ts"]);
     expect(violations).toEqual([]);
     expect(visited).toContain("native/ocx-e2e/verifier/types.ts");
     for (const name of ["case", "common", "index", "ledger", "record", "strict-json", "vector"]) {
@@ -78,9 +78,10 @@ describe("parity harness imports", () => {
   });
 
   test("the runner reaches nothing outside the harness", () => {
-    const { violations, visited } = violationsFrom(repoRoot(), [RUNNER, ...modulesIn(DRIVE)]);
+    const { violations, visited } = violationsFrom(repoRoot(), [RUNNER, HARNESS + "verifier/run-m1.ts", ...modulesIn(DRIVE), ...modulesIn(HARNESS + "sim")]);
     expect(violations).toEqual([]);
     expect(visited).toContain(DRIVE + "/supervisor.ts");
+    expect(visited).toContain(HARNESS + "sim/server.ts");
   });
 
   test.each([

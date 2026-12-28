@@ -22,6 +22,45 @@ shortfall and wait for the owner. From 40 to under 80 GiB it warns: finish activ
 jobs before adding another. Recheck before each large build. This is a manual
 preflight, not a reservation or a Cargo hook. It never deletes anything.
 
+## Cross-worktree build lease
+
+Use `scripts/with-build-lease.mjs` for Cargo builds, tests and clippy runs that may
+compete with another checkout on the same machine:
+
+    node scripts/with-build-lease.mjs -- cargo build --release --locked --manifest-path native/ocx-host/Cargo.toml
+    bun scripts/with-build-lease.mjs -- cargo test --locked --manifest-path native/ocx-child/Cargo.toml
+
+The wrapper acquires one real OS advisory lock before it runs the existing Rust
+preflight, then forwards the wrapped command's standard streams, including
+stdin, exit status and signals. `--preflight-dir DIR` selects the volume checked by
+`scripts/rust-preflight.mjs`. The default is the current checkout.
+
+The lock is shared by worktrees through the same user's cache on a machine. POSIX systems use
+`$OCX_BUILD_LEASE_DIR` when set, otherwise
+`$XDG_CACHE_HOME/opencodex/build-lease/` or `~/.cache/opencodex/build-lease/`.
+Windows uses `%LOCALAPPDATA%\opencodex\build-lease\`. The lock file is
+`build.lock` and the current holder record is `holder.json`. `OCX_BUILD_LEASE_DIR`
+is useful for isolated tests and must point to an absolute directory.
+
+Linux uses the system `flock` utility with a supervisor that closes the lock
+descriptor in the command child. Other POSIX systems use the system Perl
+`flock()` implementation when `flock` is unavailable, with the same supervisor
+shape. Windows uses the system PowerShell `FileStream.Lock` implementation and
+a Windows Job Object with kill-on-close for the command child. The wrapper
+reports a missing platform primitive instead of falling back to a stale
+lockfile protocol. The supervisor releases the lease when the command exits or
+the holder is killed. Holder metadata is replaced atomically while the lease is
+held and includes the worktree path, holder PID, command summary and ISO start
+time. Metadata may remain after any exit until the next holder replaces it.
+
+When the wrapper is launched by Bun on Windows, Bun exposes process exit codes through an
+8-bit exit-code API. The wrapper preserves every nonzero result as a nonzero status, but the
+full 32-bit Win32 value is available only when launched with Node.
+
+The lease supplies one build lane for all worktrees using that lease directory. Keep the existing separate target
+directories and kache guidance below. Do not change global Cargo or Git settings,
+share a target directory across worktrees, or purge another worktree or cache.
+
 ## Shared compiler cache, separate outputs
 
 - Use the default target directory in each worktree. A single CARGO_TARGET_DIR
@@ -165,6 +204,78 @@ sources or another commit:
 
 The engines run in a Linux network namespace that has no way to the public network. Without one, for example
 on macOS, the harness refuses to start. Add `--allow-open-egress` to run it without the block.
+
+`native/ocx-e2e/known-differences.json` lists what ocx-host still does differently. The comparison fails on a
+difference that is not in the list and on a listed one that no longer occurs. So a change that fixes ocx-host also
+removes its lines. With the fix committed and the host built from that commit, this rewrites the list:
+
+    bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b rust --rust-bin native/ocx-host/target/debug/ocx-host --update-known-differences
+
+A new difference goes to a group named "new", which the check always refuses. So does another value at a listed place.
+Fix ocx-host instead of listing a difference that your change caused. Otherwise move each line to a group with a
+reason, an owner and an expiry that fit.
+
+A pull request that changes an engine may only remove lines, and a group with its last line. Every other edit of the
+list needs its own pull request without an engine change.
+
+### Responses parity cases
+
+The built-in simulator, client and event observer run in the same Bun process. Each case gets
+a fresh engine home. The engine runs as a separate process under the existing supervisor.
+Use the repository's pinned Bun version for the network namespace probes.
+
+    bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts --cases R01,R07A,R07B,R07C
+
+Under `native/ocx-e2e/cases/responses/`, each directory named for a dotted case ID holds
+`case.json`, `checks.json` and the response bodies. The single `supersedes` alias is the R ID
+used in CLI selection, reports, normalization rules and the known-difference list. File references
+start at `native/ocx-e2e/`. Shared synthetic configs in `homes/` use a placeholder origin
+that the runner replaces with the assigned loopback address. The strict checks file describes
+additional expectations for each turn, such as tool arguments, log fields and usage settlement.
+The M1 runner accepts serial Responses requests, delta waits, releases, aborts, close waits
+and dashboard reads. It rejects unsupported steps.
+
+The simulator serves both provider paths on one HTTP/1 listener. An unlisted dispatch fails.
+The only background exemption is a complete, empty GET for a configured provider's model
+list, including the dashboard fixture's extra provider. The upstream keeps one recording from engine
+startup through shutdown, including any attempt repeated across midnight. An unfinished request head fails the run. A scripted
+upload that breaks off after the head contributes to the received count and retains its
+target, headers and partial bytes in `abortedUploads`. It consumes no scripted reply and
+does not count as a dispatch. A client cancelling a response after a complete request
+still appears on that dispatch. The simulator also reports unfinished and aborted uploads
+in `otherRequests` for PH-05 readers. The verifier checks that the two views agree.
+
+A request body can be at most 1 MiB. Each epoch admits up to 256 requests and reserves
+4 MiB total for request heads, bodies and chunk framing, including 404s. The parser charges
+bytes as they arrive, even for partial heads, and reserves the outstanding bytes of each
+declared body or chunk before buffering them. Exceeding a limit fails the epoch. Reset
+closes outstanding data sockets and starts with a fresh budget. After failure the standalone
+diagnostic server accepts one reset request at a time with a separate 8 KiB limit.
+
+The harness hash covers the validated normalization rules loaded by the comparator and
+the same registry bytes used for judgement. A local edit to `rules.json` takes effect at
+the next process start.
+
+`headerDelayMs` delays the reply head. A file range begins just after the event named by
+`from` and includes the event named by `until`. `event:first-text-delta` marks the end of the
+first response.output_text.delta frame. `splitAt` offsets count bytes from the range start.
+Separate writes can arrive together. To prove streaming, put a gate after the delta,
+wait for its text at the client, then release it. A deadline fails the turn and leaves
+the gate closed. A reply can finish normally, hold for cancellation, send a FIN before
+the terminating chunk (`fin`), or reset the TCP connection (`reset`).
+
+### Approved differences
+
+Pass `--ledger native/ocx-e2e/ledger` or a single entry file to a TS/Rust comparison.
+Store each approval in `<id>.json` and use dotted case IDs inside it. Select all cases
+named by the supplied entries. An unknown, expired, duplicate or unused approval fails.
+The verifier reads UTC time and the current port phase from `verifier/ledger.ts` and
+records the clock and digest in the results. Advance the phase there when the port moves on.
+
+Only wording in error or message fields, HTTP reason phrases, SSE spacing and comments,
+and Server, Via or X-Powered-By values can qualify. The comparator checks actual values
+even when a pattern is broad. Exact matches already in the known-difference list still
+count toward that list. The registry update command refuses a ledger.
 
 `ci.yml` checks ocx-child and the remote-workspace helper. Shared port policy changes
 and manual check runs select those packages in the Rust workflow too. See

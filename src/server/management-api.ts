@@ -1,3 +1,4 @@
+import { assertConfigWriteAllowed, withConfigRefusalBoundary } from "./management/config-refusal-boundary";
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
 import { randomUUID } from "node:crypto";
 import type { CatalogModel } from "../codex/catalog";
@@ -237,6 +238,13 @@ async function handleTelemetryRoutesOnDemand(ctx: ManagementContext): Promise<Re
   return handleTelemetryRoutes(ctx);
 }
 
+/** Lazy: feature kill switches. */
+async function handleFeatureSafetyRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/feature-safety")) return null;
+  const { handleFeatureSafetyRoutes } = await import("./management/feature-safety-routes");
+  return handleFeatureSafetyRoutes(ctx);
+}
+
 /** Lazy: Antigravity CLI named-account listing, selection, login launch and removal. */
 async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/antigravity-acp/accounts", false)) return null;
@@ -300,7 +308,12 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   return handleClaudeRemoteRoutes(ctx);
 }
 
-export async function handleManagementAPI(
+export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
+  const [req, , config, , principal] = args;
+  return withConfigRefusalBoundary(req, config, principal, () => routeManagementRequest(...args));
+}
+
+async function routeManagementRequest(
   req: Request,
   url: URL,
   config: OcxConfig,
@@ -417,6 +430,7 @@ export async function handleManagementAPI(
   if (siblingRefusesManagementRequest(req.method, url.pathname)) {
     return jsonResponse({ error: siblingSkipMessage(), code: "sibling_instance" }, 409, req, config);
   }
+  assertConfigWriteAllowed(req.method, url.pathname, principal);
   let routed: Response | null | undefined;
   try {
     const routes = await import("./management/route-handlers");
@@ -471,6 +485,7 @@ export async function handleManagementAPI(
     ??     (await routes.handleSystemRoutes(ctx))
     ??     (await handleLabRoutesOnDemand(ctx))
       ?? (await handleTelemetryRoutesOnDemand(ctx))
+      ?? (await handleFeatureSafetyRoutesOnDemand(ctx))
       ?? (await routes.handleUsageTimelineRoutes(ctx))
       ?? (await routes.handleCompanionRoutes(ctx))
       ?? (await routes.handleSidebarRoutes(ctx));
