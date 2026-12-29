@@ -16,8 +16,13 @@
  * - Do not delete the row of a store that a release has shipped, not even with its feature. Homes keep
  *   the store in their manifest, and the updater may refuse a build that does not know it.
  * - A new store starts at format 1, and then `ocx update` can still go back to a build that does not know
- *   it. If ignoring the file would do harm, check the file before a downgrade. Starting at format 2
- *   makes the npm updater refuse every such build, but pnpm, Bun and manual installs have no such check.
+ *   it. If ignoring the file would do harm, check the file before a downgrade. Starting an
+ *   authoritative or credential store at format 2 makes the npm updater refuse such a build. An
+ *   unknown derived store never blocks a downgrade on that advice, and pnpm, Bun and manual installs
+ *   have no such check.
+ * - Format 2 does not protect a home without `state-manifest.json` (for example a connected client).
+ *   The updater then checks only the fixed pre-contract record. Check the real file wherever ignoring
+ *   it would cause harm.
  * - `filename` is relative to `root`. `*` stands for a part chosen at run time.
  *
  * `bun run check:state-registry` fails when a filename literal in `src/` is neither here nor in the
@@ -90,6 +95,11 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("config-mutation", "config-mutation.sqlite", "src/config/mutation-lock.ts"),
   authoritative("config-owner", ".opencodex-owner.json", "src/lib/config-ownership-create.mjs"),
   authoritative("config-uninstall", ".opencodex-uninstall.json", "src/lib/config-ownership-create.mjs"),
+  coordination("update-snapshot-manifest", "update-snapshot-manifest.json", "src/update/state-snapshot.mjs"),
+  coordination("update-snapshot-complete", "update-snapshot-complete.json", "src/update/state-snapshot.mjs"),
+  coordination("update-snapshot-fence", "update-snapshot-fence.json", "src/update/state-restore.mjs"),
+  coordination("update-snapshot-receipt", "update-snapshot-receipt.json", "src/update/state-restore.mjs"),
+  coordination("container-image", "container-image.json", "docker/state.ts"),
   authoritative("companion-settings", "companion.json", "src/companion/settings.ts"),
   // Kept on a rollback: an older copy could turn a feature back on that someone switched off.
   authoritative("feature-safety", "feature-safety.json", "src/features/feature-safety-store.ts"),
@@ -145,6 +155,8 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   // Spend, usage and quota.
   authoritative("spend-ledger", "spend-ledger.jsonl", "src/lib/spend-reservation-ledger.ts"),
   credential("spend-ledger-salt", "spend-ledger.salt", "src/lib/spend-reservation-ledger.ts"),
+  coordination("owned-processes-unlocked", "owned-processes-*.json", "src/runtime/owned-processes.ts"),
+  coordination("owned-processes", "owned-processes.json", "src/runtime/owned-processes.ts"),
   // The one-writer lock of the home. Its database also holds the writer epoch, which must never go back.
   coordination("home-lease", "home-lease.sqlite", "src/runtime/home-lease.ts"),
   coordination("home-lease-descriptor", "home-lease.json", "src/runtime/home-lease-descriptor.ts"),
@@ -254,7 +266,9 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("claude-command-shim-receipt", "claude-shim/receipt.json", "src/claude/command-shim.ts"),
   coordination("claude-intercept-ca-lock", "claude-intercept/ca-publication.sqlite", "src/claude/intercept/local-ca.ts"),
   derived("claude-cli-picker-models", "claude-intercept/cli-picker-models.json", "src/claude/intercept/cli-picker.ts"),
-  coordination("claude-remote-tunnels", "claude-intercept/remote-tunnels.json", "src/claude/remote-tunnel.ts"),
+  // Published pre-contract builds report this store. Keep its format readable across updates,
+  // but no PID from this retired file is evidence for signalling a child.
+  coordination("claude-remote-tunnels", "claude-intercept/remote-tunnels.json", "src/runtime/owned-processes.ts"),
   authoritative("claude-picker-authority", "claude-picker/authority.json", "src/claude/intercept/picker-ca-persistence.ts"),
   authoritative("claude-picker-authority-init", "claude-picker/authority-init.json", "src/claude/intercept/picker-ca-persistence.ts"),
   authoritative("claude-picker-ca-owner", "claude-picker/ca-owner.json", "src/claude/intercept/picker-ca.ts"),
@@ -367,6 +381,8 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   derived("update-notice", "version.json", "src/update/notify.ts"),
   authoritative("update-job", "update-job.json", "src/update/job.ts"),
   authoritative("update-orchestrated", "update-orchestrated.json", "src/update/orchestrated-session.mjs"),
+  authoritative("update-activation-journal", "update/journal.json", "src/update/activation-journal.mjs"),
+  authoritative("engine-activation-journal", "update/engine-switch.json", "src/update/activation-journal.mjs"),
 
   // Telemetry.
   authoritative("telemetry-id", "telemetry-id.json", "src/telemetry/install-id.ts"),

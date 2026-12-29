@@ -120,6 +120,7 @@ import {
   START_OWNERSHIP_LIVENESS,
   type LiveProxy,
 } from "../server/proxy-liveness";
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { createReadinessGate } from "../server/readiness";
 import { isApiAuthRequired } from "../server/auth-cors";
 import { runReady, type ReadyArgs } from "./ready";
@@ -487,7 +488,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   }
 
   updateRestartChild?.check();
-  startBackupConfirmation(); // removes a previous npm version's backup once this proxy serves
+  startBackupConfirmation(); // confirm this npm activation once this proxy serves
   const clientState = readClientConnectionState();
   if (clientState.kind === "invalid" || clientState.kind === "mismatched") {
     throw new Error(`client startup refused: ${clientState.reason}`);
@@ -850,6 +851,7 @@ async function handleEnsure(options: { existingIsSuccess?: boolean; forceStart?:
       console.error("Proxy appeared while restart was confirming absence; no start was attempted.");
       return false;
     }
+      await discoverRuntimeCapabilities(live);
       const synced = await syncModelsToCodex(live.port).catch(e => {
         console.error(`⚠️  Model sync skipped: ${e instanceof Error ? e.message : String(e)}`);
         return null;
@@ -890,7 +892,9 @@ async function handleEnsure(options: { existingIsSuccess?: boolean; forceStart?:
   child.unref();
 
   // A cold start can outlast 8 s on a busy Windows host; see ensure-readiness.ts.
-  const port = (await waitForProxy(ENSURE_READY_TIMEOUT_MS, ensureKeepWaiting(spawnedAt, () => childExited)))?.port;
+  const started = await waitForProxy(ENSURE_READY_TIMEOUT_MS, ensureKeepWaiting(spawnedAt, () => childExited));
+  if (started) await discoverRuntimeCapabilities(started);
+  const port = started?.port;
   if (!port) {
     console.error("❌ Proxy did not become healthy after starting.");
     process.exitCode = 1;
