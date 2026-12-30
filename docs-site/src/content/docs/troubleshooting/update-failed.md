@@ -17,10 +17,18 @@ and, afterwards, a folder next to the package that cannot be deleted because `bu
 
 ## What state you are in
 
-The updater stops the proxy, installs the new version into a separate staging folder, checks it,
-and only then swaps it in. When the install step fails, the swap never happens: the previous version
-stays installed and runnable, and the updater restarts the previous background service (or the
-previous proxy) before it exits, when ownership and service-home checks authorize recovery.
+On an npm installation, the updater downloads the new version into a separate staging folder and checks
+it while the proxy keeps running. It compares the download with the checksum that the registry publishes
+and starts the new version once with `--version`. If any of this fails, the proxy is not stopped, and open
+requests continue. Only a version that passed is swapped in, after the proxy has stopped.
+
+If the registry's version or the installed package changes in the meantime, the updater discards the
+download and prepares again, at most twice. If the change shows up only after the stop, it first starts the
+installed version again.
+
+Bun and pnpm installations stop the proxy before they install. For every installation, when a step after
+the stop fails, the previous version stays installed or is put back where possible. The updater restarts the previous background
+service (or the previous proxy) before it exits, when ownership and service-home checks authorize recovery.
 
 If the terminal says that your settings from before the update were not put back, do not retry or
 reinstall yet. Follow
@@ -82,10 +90,11 @@ step can use up to ten seconds in the same way. An ordinary `ocx stop` keeps two
 
 ### If npm staging times out
 
-On Windows, the npm-backed `ocx update` staging install has a three-minute budget. A timeout reports
-`ETIMEDOUT` with that budget. On Windows, the updater terminates the installer's entire
-process tree and confirms its exit before removing the stage and recovering the previous
-service. It does not continue extracting into a deleted stage after recovery starts.
+On Windows, the npm-backed `ocx update` staging install has a six-minute budget (the post-verify
+`bun` rebuild has a two-minute budget, and fallback tarball downloads keep a three-minute budget).
+A timeout reports `ETIMEDOUT`. On Windows, the updater terminates the installer's entire process
+tree and confirms its exit before removing the stage. The proxy keeps running, because the download
+comes before the stop.
 
 If installer exit cannot be confirmed, the update fails and keeps the staging folder and
 its ownership marker. Confirm that no installer or OpenCodex process runs from that folder
@@ -343,7 +352,7 @@ They sit next to the package in npm's global folder, usually
 | Folder | Created by | What to do |
 |---|---|---|
 | `.opencodex-<random>` | npm itself, while replacing the package during a direct `npm install -g` | Delete it once no OpenCodex process runs from it |
-| `.ocx-staging-<timestamp>` | the OpenCodex updater's staging install | A marked stage older than half an hour is reported but left in place; delete it by hand once no OpenCodex process runs from it. A stage without an `.ocx-update-owner.json` marker has an unverified origin — an interrupted update can leave one, but so can anything else that chose the prefix — so confirm it belongs to OpenCodex before deleting it |
+| `.ocx-staging-<timestamp>` | the OpenCodex updater's staging install | A marked stage older than half an hour is reported but left in place; delete it by hand once `ocx start` works and no OpenCodex process runs from it. A stage without an `.ocx-update-owner.json` marker has an unverified origin — an interrupted update can leave one, but so can anything else that chose the prefix — so confirm it belongs to OpenCodex before deleting it |
 | `.ocx-backup-<timestamp>` | the copy of the previous version that an older updater made | Leave it; it is removed automatically after a new version starts healthy, and restored if it does not. If your settings could not be put back, it stays until you have [settled them](#if-an-update-could-not-put-your-settings-back). At most two are kept |
 | `.ocx-lkg-<version>` | the updater's copy of the last working version | Leave it. The next successful update replaces it |
 | `.ocx-failed-<id>` | a new version that did not start and was rolled back | You can delete it. The next successful update removes it |
@@ -366,7 +375,8 @@ Every attempt stages into a new folder.
 Retained staging contents still consume disk space, though, and enough leftovers can make a later
 staging attempt fail with `ENOSPC`. The updater leaves leftover staging folders in place during
 later updates; it reports marked stages older than half an hour after checking their recorded
-ownership marker. Delete a leftover only after confirming that no OpenCodex process runs from it.
+ownership marker. Delete a leftover only after confirming that `ocx start` works and that no
+OpenCodex process runs from it.
 
 If a folder will not delete, a process is still running from it. Signing out or restarting Windows
 releases the lock.

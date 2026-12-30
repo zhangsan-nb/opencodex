@@ -17,9 +17,14 @@ bir klasör kalabilir.
 
 ## Kurulumun durumu
 
-Güncelleyici proxy'yi durdurur, yeni sürümü ayrı bir hazırlık klasörüne kurar,
-kontrol eder ve ancak sonra eski sürümün yerine geçirir. Kurulum adımı başarısızsa
-değiştirme yapılmaz: önceki sürüm kurulu ve çalıştırılabilir kalır. Güncelleyici
+npm kurulumunda güncelleyici, yeni sürümü proxy çalışırken ayrı bir hazırlık
+klasörüne indirir ve kontrol eder. Bu adım başarısız olursa proxy durdurulmaz. Yalnızca
+kontrolden geçen sürüm, proxy durdurulduktan sonra eskisinin yerine geçer. Bu sırada
+kayıt defterindeki sürüm veya kurulu paket değişirse güncelleyici en fazla iki kez
+yeniden hazırlık yapar.
+
+Bun ve pnpm kurulumları, kurulumdan önce proxy'yi durdurur. Durdurduktan sonraki bir
+adım başarısız olursa önceki sürüm kurulu kalır veya mümkünse geri konur. Güncelleyici
 çıkmadan önce eski arka plan servisini veya proxy'yi yeniden başlatır. Çalışan
 proxy'ye dönmek için yeniden kurmanız gerekmez.
 
@@ -299,7 +304,7 @@ Bunlar npm'in genel klasöründe paketin yanında bulunur; Windows'ta genellikle
 | Klasör | Oluşturan | Yapılacak işlem |
 | --- | --- | --- |
 | `.opencodex-<random>` | Doğrudan `npm install -g` sırasında paketi değiştiren npm | İçinden OpenCodex işlemi çalışmadığında silin. |
-| `.ocx-staging-<timestamp>` | OpenCodex güncelleyicisinin hazırlık kurulumu | İşaretli ve yarım saatten eski klasör bildirilir ama silinmez. İçinden OpenCodex işlemi çalışmadığında elle silin. `.ocx-update-owner.json` işareti yoksa kökeni doğrulanmamıştır: yarım kalan güncelleme de aynı öneki kullanan başka bir şey de oluşturmuş olabilir. Silmeden önce OpenCodex'e ait olduğunu doğrulayın. |
+| `.ocx-staging-<timestamp>` | OpenCodex güncelleyicisinin hazırlık kurulumu | İşaretli ve yarım saatten eski klasör bildirilir ama silinmez. `ocx start` çalışıyorsa ve klasörün içinden OpenCodex işlemi çalışmıyorsa elle silin. `.ocx-update-owner.json` işareti yoksa kökeni doğrulanmamıştır: yarım kalan güncelleme de aynı öneki kullanan başka bir şey de oluşturmuş olabilir. Silmeden önce OpenCodex'e ait olduğunu doğrulayın. |
 | `.ocx-backup-<timestamp>` | Güncelleyicinin önceki sürüm kopyası | Bırakın; yeni sürüm sağlıklı başlayınca otomatik silinir, başlamazsa geri yüklenir. Ayarlarınız geri yüklenemediyse siz [dosyaları düzeltene](#if-an-update-could-not-put-your-settings-back) kadar kalır. |
 | `.ocx-lkg-<version>` | Güncelleyicinin son çalışan sürüm kopyası | Bırakın. Bir sonraki başarılı güncelleme bunun yerine yenisini koyar |
 | `.ocx-failed-<id>` | Başlamadığı için geri alınan yeni sürüm | Silebilirsiniz. Bir sonraki başarılı güncelleme bunu kaldırır |
@@ -310,7 +315,8 @@ engellemez. OpenCodex ana dizinindeki `backups/update-<id>` klasöründe tamamla
 bkz. [Güncelleme ayarlarınızı geri yükleyemediyse](#if-an-update-could-not-put-your-settings-back). Ancak artıklar disk tüketir ve birikirse sonraki hazırlık `ENOSPC`
 ile başarısız olabilir. Güncelleyici sonraki güncellemelerde de bunları yerinde
 bırakır; sahiplik işaretini kontrol edip yarım saatten eski işaretli klasörleri
-bildirir. Yalnızca içinden OpenCodex işlemi çalışmadığını doğruladıktan sonra silin.
+bildirir. Yalnızca `ocx start` komutunun çalıştığını ve içinden OpenCodex işlemi
+çalışmadığını doğruladıktan sonra silin.
 
 Bir klasör silinemiyorsa içinden çalışan işlem kalmış olabilir. Windows oturumunu
 kapatmak veya yeniden başlatmak kilidi serbest bırakır.
